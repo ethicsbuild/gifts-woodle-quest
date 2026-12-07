@@ -1,0 +1,68 @@
+name: Build guide PDF
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'doors/index.html'
+      - '.github/workflows/pdf.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  pdf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install a headless browser
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+
+      - name: Print the guide to PDF
+        run: |
+          cat > /tmp/print.mjs <<'EOF'
+          import { chromium } from 'playwright';
+          import { pathToFileURL } from 'node:url';
+          import { resolve } from 'node:path';
+          const browser = await chromium.launch();
+          const page = await browser.newPage();
+          await page.goto(pathToFileURL(resolve('doors/index.html')).href, { waitUntil: 'domcontentloaded' });
+          await page.emulateMedia({ media: 'print', colorScheme: 'light' });
+          await page.pdf({
+            path: 'doors/start-with-the-doors-locked.pdf',
+            format: 'Letter',
+            printBackground: true,
+            margin: { top: '0.6in', bottom: '0.7in', left: '0.7in', right: '0.7in' },
+            displayHeaderFooter: true,
+            headerTemplate: '<span></span>',
+            footerTemplate: '<div style="font-size:8pt;color:#777;width:100%;text-align:center;font-family:sans-serif">gifts.woodle.quest/doors &#183; page <span class="pageNumber"></span> of <span class="totalPages"></span></div>'
+          });
+          await browser.close();
+          EOF
+          cp /tmp/print.mjs ./print.mjs
+          node print.mjs
+          rm print.mjs
+
+      - name: Commit the PDF if it changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add doors/start-with-the-doors-locked.pdf
+          if git diff --cached --quiet; then
+            echo "PDF unchanged"
+          else
+            git commit -m "Rebuild guide PDF"
+            git push
+            gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
