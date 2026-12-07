@@ -6,6 +6,7 @@ on:
     paths:
       - 'doors/index.html'
       - '.github/workflows/pdf.yml'
+      - '_og/**'
   workflow_dispatch:
 
 permissions:
@@ -52,15 +53,33 @@ jobs:
           node print.mjs
           rm print.mjs
 
-      - name: Commit the PDF if it changed
+      - name: Render link-preview images
+        run: |
+          cat > ./og.mjs <<'EOF2'
+          import { chromium } from 'playwright';
+          import { pathToFileURL } from 'node:url';
+          import { resolve } from 'node:path';
+          const browser = await chromium.launch();
+          const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
+          for (const [src, out] of [['_og/doors.html', 'doors/og.png'], ['_og/gifts.html', 'og.png']]) {
+            await page.goto(pathToFileURL(resolve(src)).href, { waitUntil: 'networkidle' });
+            await page.evaluate(() => document.fonts.ready);
+            await page.screenshot({ path: out, clip: { x: 0, y: 0, width: 1200, height: 630 } });
+          }
+          await browser.close();
+          EOF2
+          node og.mjs
+          rm og.mjs
+
+      - name: Commit the PDF and preview images if they changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doors/start-with-the-doors-locked.pdf
+          git add doors/start-with-the-doors-locked.pdf doors/og.png og.png
           if git diff --cached --quiet; then
-            echo "PDF unchanged"
+            echo "Nothing changed"
           else
-            git commit -m "Rebuild guide PDF"
+            git commit -m "Rebuild guide PDF and preview images"
             git push
             gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
           fi
